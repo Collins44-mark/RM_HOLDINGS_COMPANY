@@ -80,6 +80,7 @@ const MODULE_ENTRY_PAGES: Record<string, string[]> = {
   rice: [
     "/rice",
     "/rice/purchases",
+    "/rice/loans",
     "/rice/milling",
     "/rice/warehouse",
     "/rice/customer-storage",

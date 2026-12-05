@@ -1,7 +1,8 @@
 import type { SchoolContext } from "@/lib/school/access";
 import { isSchoolUnconfiguredRead } from "@/lib/school/access";
-import { isPlatformAdminRole } from "@/lib/auth/rbac";
+import { hasPermission, isPlatformAdminRole, type AccessIdentity } from "@/lib/auth/rbac";
 import { requireAuth } from "@/lib/auth/session";
+import { identityFromUser } from "@/lib/auth/types";
 
 export type SchoolStructureScope = {
   schoolWide: boolean;
@@ -41,9 +42,14 @@ export function academicAccessMode(rows: Array<{ scope_kind: string }>): "school
   return "none";
 }
 
+/** Classes Manage covers levels. The role screen has no separate level permission. */
+export function managesSchoolStructure(identity: AccessIdentity) {
+  return isPlatformAdminRole(identity.role) || hasPermission(identity, "school.classes.manage");
+}
+
 export async function loadSchoolStructureScope(ctx: SchoolContext): Promise<SchoolStructureScope> {
   const user = await requireAuth();
-  if (isPlatformAdminRole(user.roleCode)) return schoolWide();
+  if (managesSchoolStructure(identityFromUser(user))) return schoolWide();
 
   const accessRes = await ctx.supabase
     .from("sch_academic_access")

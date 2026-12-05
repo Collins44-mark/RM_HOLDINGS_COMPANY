@@ -111,6 +111,27 @@ export function permissionsForRoleCode(code: string) {
   return permissionsForRole(role);
 }
 
+/**
+ * Permissions a role actually receives.
+ * An empty grant uses the role definition.
+ * The farmer-loan migration stored only `rice.loans.*` on Warehouse Manager.
+ * That fragment must not replace the rice module the role is defined to run.
+ */
+export function accessPermissionsForRole(roleCode: string, stored: readonly string[] | null | undefined) {
+  if (isOwnerRole(roleCode)) return ["*"];
+  const catalog = permissionsForRoleCode(roleCode).filter((code) => code !== "*");
+  const saved = [...(stored ?? [])].filter((code) => code !== "*");
+  if (saved.length === 0) return catalog;
+  const definition = roleDefinition(roleCode);
+  const wholeModule =
+    definition?.permissionMatchers.length === 1 && definition.permissionMatchers[0].endsWith(".*");
+  const loanSeedOnly = saved.every((code) => code.startsWith("rice.loans."));
+  if (wholeModule && loanSeedOnly && catalog.some((code) => !saved.includes(code))) {
+    return catalog;
+  }
+  return saved;
+}
+
 export function roleDefaultPermissions(roleCode: string) {
   if (isOwnerRole(roleCode)) return OPERABLE_PERMISSION_CATALOG.map((item) => item.code);
   const definition = roleDefinition(roleCode);

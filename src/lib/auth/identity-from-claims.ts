@@ -1,6 +1,6 @@
 import type { AccessIdentity } from "@/lib/auth/rbac";
 import { isOwnerRole } from "@/lib/auth/rbac";
-import { permissionsForRoleCode, roleDefinition } from "@/lib/auth/role-options";
+import { accessPermissionsForRole, roleDefinition } from "@/lib/auth/role-options";
 
 const LEGACY_OWNER_IDENTITY: AccessIdentity = {
   role: "SUPER_ADMIN",
@@ -33,7 +33,7 @@ export function identityFromAppMetadata(
   return {
     role,
     modules: modules.filter((item) => item !== "*"),
-    permissions: claimedPermissions ?? permissionsForRoleCode(role).filter((item) => item !== "*"),
+    permissions: accessPermissionsForRole(role, claimedPermissions),
   };
 }
 

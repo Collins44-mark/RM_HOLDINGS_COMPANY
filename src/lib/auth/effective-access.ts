@@ -1,12 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAdministratorRole, isOwnerRole } from "@/lib/auth/rbac";
-import { displayRoleName, permissionsForRoleCode } from "@/lib/auth/role-options";
+import { accessPermissionsForRole, displayRoleName } from "@/lib/auth/role-options";
 import { ADMINISTRATOR_PERMISSION_MATCHERS } from "@/lib/config/permissions";
 import { BUSINESS_UNITS } from "@/lib/config/app";
-import {
-  OPERABLE_PERMISSION_CATALOG,
-  isOperablePermission,
-} from "@/lib/config/permissions";
+import { OPERABLE_PERMISSION_CATALOG } from "@/lib/config/permissions";
 
 export type ModuleRoleAssignment = {
   businessUnitId: string;
@@ -45,11 +42,6 @@ function asRole(value: unknown): RoleRow | null {
 
 function permissionModule(code: string) {
   return code.split(".")[0] ?? "";
-}
-
-function fallbackRolePermissions(roleCode: string) {
-  if (isOwnerRole(roleCode)) return ["*"];
-  return permissionsForRoleCode(roleCode).filter((code) => code !== "*" && isOperablePermission(code));
 }
 
 async function loadRolePermissionMap(client: SupabaseClient, roleIds?: string[]) {
@@ -175,14 +167,14 @@ export async function resolveEffectiveAccess(
     .filter((item): item is PermissionOverrideRecord => Boolean(item));
 
   const granted = new Set<string>();
-  const globalPerms = rolePermMap?.get(role.id) ?? fallbackRolePermissions(role.code);
+  const globalPerms = accessPermissionsForRole(role.code, rolePermMap?.get(role.id));
   for (const code of globalPerms) {
     if (code === "*" || permissionModule(code) === "platform") granted.add(code);
   }
 
   const moduleRoles: ModuleRoleAssignment[] = units.map((unit) => {
     const assigned = moduleRoleByUnit.get(unit.id) ?? role;
-    const unitPerms = rolePermMap?.get(assigned.id) ?? fallbackRolePermissions(assigned.code);
+    const unitPerms = accessPermissionsForRole(assigned.code, rolePermMap?.get(assigned.id));
     for (const code of unitPerms) {
       if (code === "*" || permissionModule(code) === unit.code) granted.add(code);
     }

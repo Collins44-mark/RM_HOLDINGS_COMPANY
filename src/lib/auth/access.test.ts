@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canAccessPath, landingPathFor } from "./access";
+import { identityFromAppMetadata } from "./identity-from-claims";
+import { accessPermissionsForRole } from "./role-options";
 import { filterNavForUser } from "./nav";
 import { PROPERTY_NAV } from "@/lib/config/navigation";
 import type { AuthUser } from "./types";
@@ -73,6 +75,66 @@ test("one permission does not reveal neighbouring pages", () => {
   assert.equal(canAccessPath(sales, "/supermarket/sales"), true);
   assert.equal(canAccessPath(sales, "/supermarket/pos"), false);
   assert.equal(canAccessPath(sales, "/supermarket/reports"), false);
+});
+
+test("warehouse manager loan rows still resolve to the rice module", () => {
+  const permissions = accessPermissionsForRole("WAREHOUSE_MANAGER", [
+    "rice.loans.view",
+    "rice.loans.apply",
+    "rice.loans.approve",
+    "rice.loans.disburse",
+    "rice.loans.repay",
+  ]);
+  assert.equal(permissions.includes("rice.dashboard.view"), true);
+  assert.equal(permissions.includes("rice.warehouse.view"), true);
+  assert.equal(permissions.includes("farm.dashboard.view"), false);
+  const identity = identityFromAppMetadata({
+    role_code: "WAREHOUSE_MANAGER",
+    modules: ["rice"],
+    permissions: [
+      "rice.loans.view",
+      "rice.loans.apply",
+      "rice.loans.approve",
+      "rice.loans.disburse",
+      "rice.loans.repay",
+    ],
+  });
+  assert.equal(identity && landingPathFor(identity), "/rice");
+  assert.equal(identity && canAccessPath(identity, "/rice/warehouse"), true);
+});
+
+test("a saved supermarket grant is left as saved", () => {
+  const saved = ["supermarket.sales.view", "supermarket.products.view"];
+  assert.deepEqual(accessPermissionsForRole("SUPERMARKET_MANAGER", saved), saved);
+});
+
+test("a warehouse manager keeps the rice module when only loan permissions were stored", () => {
+  const identity = user({
+    role: "WAREHOUSE_MANAGER",
+    modules: ["rice"],
+    permissions: [
+      "rice.dashboard.view",
+      "rice.purchases.view",
+      "rice.loans.view",
+      "rice.milling.view",
+      "rice.warehouse.view",
+      "rice.storage.view",
+      "rice.sales.view",
+      "rice.finance.view",
+      "rice.reports.view",
+      "rice.settings.view",
+    ],
+  });
+  assert.equal(landingPathFor(identity), "/rice");
+  assert.equal(canAccessPath(identity, "/rice/warehouse"), true);
+  assert.equal(canAccessPath(identity, "/rice/loans"), true);
+  assert.equal(canAccessPath(identity, "/farm"), false);
+});
+
+test("loan access alone opens farmer loans instead of the unavailable page", () => {
+  const identity = user({ modules: ["rice"], permissions: ["rice.loans.view"] });
+  assert.equal(canAccessPath(identity, "/rice"), false);
+  assert.equal(landingPathFor(identity), "/rice/loans");
 });
 
 test("a livestock houses role lands on houses instead of a forbidden dashboard", () => {
