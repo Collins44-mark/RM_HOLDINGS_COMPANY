@@ -212,7 +212,7 @@ export function CustomizeAccessDrawer({
                   overrides,
                 });
                 if (result.error) {
-                  setError("Unable to save changes.");
+                  setError(result.error);
                   setSaving(false);
                   savingLock.current = false;
                   return;

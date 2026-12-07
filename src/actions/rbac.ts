@@ -470,6 +470,13 @@ export async function saveUserCustomizationAction(input: {
   }
 
   if (overridesChanged || assignmentsChanged) {
+    if (overrideRows.length) {
+      const catalogError = await ensurePermissionRows(
+        ready.admin,
+        overrideRows.map((row) => row.permission_code),
+      );
+      if (catalogError) return { error: "Unable to save permission overrides. Apply the latest database migration." };
+    }
     const { error: deleteError } = await ready.admin
       .from("user_permission_overrides")
       .delete()
