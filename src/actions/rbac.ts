@@ -84,9 +84,6 @@ export async function saveRolePermissionsAction(
   permissionCodes: string[],
 ): Promise<{ error?: string }> {
   const actor = await requireVerifiedPlatformAdmin();
-  if (!isOwnerRole(actor.roleCode)) {
-    return { error: "Only the Owner can change role templates." };
-  }
   const ready = adminOrError();
   if (!ready.ok) return { error: ready.error };
 
