@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Package } from "lucide-react";
 import { loadRiceStorageAccountAction, loadRiceStorageWorkspaceAction, type RiceStorageWorkspace } from "@/actions/rice/workspace";
-import { recordRiceServiceIncomeAction, recordRiceStorageMovementAction } from "@/actions/rice/posting";
+import { recordRiceServiceIncomeAction, recordRiceStorageMovementAction, updateRiceStorageCustomerAction } from "@/actions/rice/posting";
 import { saveWithOutbox } from "@/lib/offline";
 import { SchoolWorkflowButton } from "@/components/school/school-ui";
 import { CompactActionsMenu } from "@/components/supermarket/CompactActionsMenu";
@@ -70,6 +70,12 @@ export function RiceStoragePage({
   const [serviceTo, setServiceTo] = useState("");
   const [viewing, setViewing] = useState<RiceStorageAccount | null>(null);
   const [accountMoves, setAccountMoves] = useState<RiceStorageMovement[]>([]);
+  const [editing, setEditing] = useState<{
+    account: RiceStorageAccount;
+    name: string;
+    phone: string;
+    movements: { id: string; type: "DEPOSIT" | "RELEASE"; occurredOn: string; bags: string; qtyKg: string; reference: string }[];
+  } | null>(null);
   const depositRef = useRef<HTMLDivElement>(null);
   const feeRef = useRef<HTMLDivElement>(null);
   const accounts = useListPage(workspace?.accounts ?? [], String((workspace?.accounts ?? []).length));
@@ -140,6 +146,27 @@ export function RiceStoragePage({
     const detail = await loadRiceStorageAccountAction(account.id);
     if (detail.ok) setAccountMoves(detail.movements);
     else setError(detail.error);
+  }
+
+  async function openEdit(account: RiceStorageAccount) {
+    const detail = await loadRiceStorageAccountAction(account.id);
+    if (!detail.ok) {
+      setError(detail.error);
+      return;
+    }
+    setEditing({
+      account,
+      name: account.partyName,
+      phone: account.phone ?? "",
+      movements: detail.movements.map((row) => ({
+        id: row.id,
+        type: row.type,
+        occurredOn: row.occurredOn,
+        bags: row.bags == null ? "" : String(row.bags),
+        qtyKg: String(row.qtyKg),
+        reference: row.reference ?? "",
+      })),
+    });
   }
 
   return (
@@ -339,6 +366,7 @@ export function RiceStoragePage({
                           { label: t("rice.storage.view"), onSelect: () => void openAccount(row) },
                           ...(workspace?.caps.canStorage
                             ? [
+                                { label: t("rice.storage.edit"), onSelect: () => void openEdit(row) },
                                 { label: t("rice.storage.deposit"), onSelect: () => chooseAccount(row, "DEPOSIT") },
                                 { label: t("rice.storage.release"), onSelect: () => chooseAccount(row, "RELEASE") },
                                 { label: t("rice.storage.serviceFee"), onSelect: () => chooseAccount(row, "FEE") },
@@ -472,6 +500,131 @@ export function RiceStoragePage({
           onPageSize={(pageSize) => void refresh({ servicePage: 1, servicePageSize: pageSize })}
         />
       </section>
+      {editing ? (
+        <ContainedDrawer
+          title={t("rice.storage.editTitle")}
+          subtitle={editing.account.accountNumber}
+          onClose={() => setEditing(null)}
+          footer={
+            <SchoolWorkflowButton
+              className={primaryButton}
+              busy={busy}
+              idleLabel={t("common.save")}
+              busyLabel={t("common.posting")}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                const saved = await updateRiceStorageCustomerAction({
+                  accountId: editing.account.id,
+                  partyName: editing.name,
+                  partyPhone: editing.phone,
+                  movements: editing.movements.map((row) => ({
+                    id: row.id,
+                    occurredOn: row.occurredOn,
+                    bags: row.bags,
+                    qtyKg: row.qtyKg,
+                    reference: row.reference,
+                  })),
+                });
+                setBusy(false);
+                if (!saved.ok) setError(saved.error);
+                else {
+                  setEditing(null);
+                  await refresh();
+                }
+              }}
+            />
+          }
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <RiceField label={t("rice.storage.customerName")}>
+              <input
+                className={inputClass}
+                value={editing.name}
+                onChange={(event) => setEditing({ ...editing, name: event.target.value })}
+              />
+            </RiceField>
+            <RiceField label={t("rice.storage.phone")}>
+              <input
+                className={inputClass}
+                value={editing.phone}
+                onChange={(event) => setEditing({ ...editing, phone: event.target.value })}
+              />
+            </RiceField>
+          </div>
+          <h3 className="mt-5 text-[14px] font-semibold text-navy">{t("rice.storage.storages")}</h3>
+          <div className="mt-2 space-y-3">
+            {editing.movements.length === 0 ? (
+              <p className="text-[13.5px] text-slate-500">{t("rice.storage.movementsEmpty")}</p>
+            ) : (
+              editing.movements.map((row) => (
+                <div key={row.id} className="rounded-2xl border border-navy/8 p-3">
+                  <p className="text-[13px] font-semibold text-navy">{t(riceMoveTypeKey(row.type))}</p>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <RiceField label={t("rice.storage.date")}>
+                      <input
+                        type="date"
+                        className={inputClass}
+                        value={row.occurredOn}
+                        onChange={(event) =>
+                          setEditing({
+                            ...editing,
+                            movements: editing.movements.map((item) =>
+                              item.id === row.id ? { ...item, occurredOn: event.target.value } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </RiceField>
+                    <RiceField label={t("rice.storage.bags")}>
+                      <input
+                        className={inputClass}
+                        value={row.bags}
+                        onChange={(event) =>
+                          setEditing({
+                            ...editing,
+                            movements: editing.movements.map((item) =>
+                              item.id === row.id ? { ...item, bags: event.target.value } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </RiceField>
+                    <RiceField label={t("rice.storage.qty")}>
+                      <input
+                        className={inputClass}
+                        value={row.qtyKg}
+                        onChange={(event) =>
+                          setEditing({
+                            ...editing,
+                            movements: editing.movements.map((item) =>
+                              item.id === row.id ? { ...item, qtyKg: event.target.value } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </RiceField>
+                    <RiceField label={t("rice.storage.reference")}>
+                      <input
+                        className={inputClass}
+                        value={row.reference}
+                        onChange={(event) =>
+                          setEditing({
+                            ...editing,
+                            movements: editing.movements.map((item) =>
+                              item.id === row.id ? { ...item, reference: event.target.value } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </RiceField>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </ContainedDrawer>
+      ) : null}
       {viewing ? (
         <CustomerDrawer
           account={viewing}

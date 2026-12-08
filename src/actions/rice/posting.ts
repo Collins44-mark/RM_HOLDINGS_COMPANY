@@ -268,6 +268,104 @@ export async function recordRiceStorageMovementAction(input: {
   }
 }
 
+export async function updateRiceStorageCustomerAction(input: {
+  accountId: string;
+  partyName: string;
+  partyPhone?: string;
+  movements: { id: string; occurredOn: string; bags?: string; qtyKg: string; reference?: string }[];
+}) {
+  try {
+    const { supabase, businessUnitId } = await requireAnyRicePermission([
+      "rice.storage.create",
+      "rice.warehouse.receive",
+      "rice.warehouse.release",
+    ]);
+    const name = str(input.partyName);
+    if (name.length < 2 || name.length > 120) throw new RiceError("Enter a customer name.", "VALIDATION");
+    const phone = str(input.partyPhone);
+    const accountId = str(input.accountId);
+    const account = await supabase
+      .from("rice_storage_accounts")
+      .select("id, party_id")
+      .eq("business_unit_id", businessUnitId)
+      .eq("id", accountId)
+      .maybeSingle();
+    if (account.error) mapRiceDbError(account.error);
+    if (!account.data) throw new RiceError("Storage account was not found.", "NOT_FOUND");
+
+    const existing = await supabase
+      .from("rice_storage_movements")
+      .select("id, movement_type, qty_kg")
+      .eq("business_unit_id", businessUnitId)
+      .eq("account_id", accountId)
+      .eq("is_active", true);
+    if (existing.error) mapRiceDbError(existing.error);
+
+    const edits = new Map(input.movements.map((row) => [str(row.id), row]));
+    let balance = 0;
+    const updates: { id: string; occurredOn: string; bags: number | null; qtyKg: number; reference: string | null }[] = [];
+    for (const row of existing.data ?? []) {
+      const edit = edits.get(String(row.id));
+      const qty = edit ? num(edit.qtyKg) : num(row.qty_kg);
+      if (!(qty > 0)) throw new RiceError("Quantity must be greater than zero.", "VALIDATION");
+      const occurredOn = edit ? str(edit.occurredOn) : "";
+      if (edit && !/^\d{4}-\d{2}-\d{2}$/.test(occurredOn)) throw new RiceError("Enter a date.", "VALIDATION");
+      const bagsRaw = edit ? str(edit.bags) : "";
+      const bags = bagsRaw ? num(bagsRaw) : null;
+      if (bags != null && !(bags >= 0)) throw new RiceError("Bags cannot be negative.", "VALIDATION");
+      balance += String(row.movement_type) === "DEPOSIT" ? qty : -qty;
+      if (edit) {
+        updates.push({
+          id: String(row.id),
+          occurredOn,
+          bags,
+          qtyKg: qty,
+          reference: str(edit.reference) || null,
+        });
+      }
+    }
+    if (balance < -0.0005) {
+      throw new RiceError("Customer storage balance is insufficient for this release.", "VALIDATION");
+    }
+
+    const party = await supabase
+      .from("rice_parties")
+      .update({ name, phone: phone || null })
+      .eq("business_unit_id", businessUnitId)
+      .eq("id", String(account.data.party_id));
+    if (party.error) mapRiceDbError(party.error);
+
+    for (const row of updates) {
+      const saved = await supabase
+        .from("rice_storage_movements")
+        .update({
+          occurred_on: row.occurredOn,
+          bags: row.bags,
+          qty_kg: row.qtyKg,
+          reference: row.reference,
+        })
+        .eq("business_unit_id", businessUnitId)
+        .eq("account_id", accountId)
+        .eq("id", row.id);
+      if (saved.error) mapRiceDbError(saved.error);
+    }
+
+    await writeAuditEvent({
+      action: "rice.storage_customer_updated",
+      module: "rice",
+      description: `Customer storage updated · ${name}`,
+      severity: "medium",
+      entityType: "rice_storage_accounts",
+      entityId: accountId,
+      businessUnitId,
+    });
+    refreshRice();
+    return { ok: true as const };
+  } catch (error) {
+    return { ok: false as const, error: riceActionError(error) };
+  }
+}
+
 export async function recordRiceServiceIncomeAction(input: {
   requestId: string;
   accountId?: string;
