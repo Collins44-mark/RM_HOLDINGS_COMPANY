@@ -35,6 +35,7 @@ import { SchoolPagination } from "@/components/school/SchoolPagination";
 import { schoolPageMeta, type SchoolPageMeta } from "@/lib/school/pagination";
 import { cn } from "@/lib/cn";
 import {
+  filterClass,
   glassPanel,
   inputClass,
   primaryButton,
@@ -711,9 +712,9 @@ function FeeStructuresPanel({
           </button>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-2 px-5">
+      <div className="grid grid-cols-4 gap-2 px-5">
         <select
-          className={cn(inputClass, "!h-9 !rounded-full min-w-[140px]")}
+          className={cn(filterClass, "!h-9 px-3 text-[13px]")}
           value={filter.yearId}
           onChange={(event) => onFilter({ ...filter, yearId: event.target.value })}
         >
@@ -725,7 +726,7 @@ function FeeStructuresPanel({
           ))}
         </select>
         <select
-          className={cn(inputClass, "!h-9 !rounded-full min-w-[140px]")}
+          className={cn(filterClass, "!h-9 px-3 text-[13px]")}
           value={filter.levelId}
           onChange={(event) => {
             setClasses([]);
@@ -740,7 +741,7 @@ function FeeStructuresPanel({
           ))}
         </select>
         <select
-          className={cn(inputClass, "!h-9 !rounded-full min-w-[140px]")}
+          className={cn(filterClass, "!h-9 px-3 text-[13px]")}
           value={filter.classId}
           onChange={(event) => onFilter({ ...filter, classId: event.target.value })}
           disabled={!filter.levelId}
@@ -753,7 +754,7 @@ function FeeStructuresPanel({
           ))}
         </select>
         <select
-          className={cn(inputClass, "!h-9 !rounded-full min-w-[120px]")}
+          className={cn(filterClass, "!h-9 px-3 text-[13px]")}
           value={filter.status}
           onChange={(event) => onFilter({ ...filter, status: event.target.value })}
         >
