@@ -107,12 +107,20 @@ export type StudentTransportWorkspace = {
   canManage: boolean;
 };
 
+export type TransportRouteCategory = {
+  id: string;
+  name: string;
+  isActive: boolean;
+};
+
 export type TransportRouteRow = {
   id: string;
   name: string;
   details: string;
   price: number;
   billingFrequency: TransportBillingFrequency | null;
+  categoryId: string | null;
+  categoryName: string;
   busId: string | null;
   busRegistration: string;
   driverName: string;

@@ -6,6 +6,7 @@ import {
   archiveTransportRouteAction,
   getTransportRoutesWorkspaceAction,
   saveTransportRouteAction,
+  saveTransportRouteCategoryAction,
   type TransportRoutesWorkspace,
 } from "@/actions/school/transport";
 import { CompactActionsMenu } from "@/components/supermarket/CompactActionsMenu";
@@ -13,6 +14,7 @@ import {
   glassPanel,
   inputClass,
   primaryButton,
+  secondaryButton,
   StatusPill,
   tableHead,
   tableScrollClass,
@@ -25,21 +27,26 @@ import { formatTzs } from "@/lib/format/currency";
 import {
   transportBillingFrequencyLabel,
   type TransportCaps,
+  type TransportRouteCategory,
   type TransportRouteRow,
 } from "@/lib/school/transport-types";
 import { schoolPageMeta, type SchoolPageMeta } from "@/lib/school/pagination";
 
-const empty = { id: "", name: "", details: "", price: "", billingFrequency: "", busId: "", isActive: true };
+const empty = { id: "", name: "", details: "", price: "", billingFrequency: "", categoryId: "", busId: "", isActive: true };
+const emptyCategory = { id: "", name: "" };
 
 export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoutesWorkspace }) {
   const ready = initial.ok;
   const [error, setError] = useState<string | null>(ready ? null : initial.error);
   const [rows, setRows] = useState<TransportRouteRow[]>(ready ? initial.routes : []);
+  const [categories, setCategories] = useState<TransportRouteCategory[]>(ready ? initial.categories : []);
   const [page, setPage] = useState<SchoolPageMeta>(ready ? initial.page : schoolPageMeta(1, 0));
   const [caps, setCaps] = useState<TransportCaps | null>(ready ? initial.capabilities : null);
   const buses = ready ? initial.buses : [];
   const [form, setForm] = useState(empty);
+  const [categoryForm, setCategoryForm] = useState(emptyCategory);
   const [open, setOpen] = useState(false);
+  const [categoryOpen, setCategoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const lock = useRef(false);
@@ -52,8 +59,26 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
       }
       setError(null);
       setRows(result.routes);
+      setCategories(result.categories);
       setPage(result.page);
       setCaps(result.capabilities);
+    });
+  }
+
+  function saveCategory() {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    void saveTransportRouteCategoryAction(categoryForm).then((result) => {
+      lock.current = false;
+      setBusy(false);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setSaved(true);
+      setCategoryOpen(false);
+      load();
     });
   }
 
@@ -81,20 +106,78 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
           <p className="mt-1 text-[13.5px] text-slate-500">Configure school transport routes and prices.</p>
         </div>
         {caps?.canManageRoutes ? (
-          <button
-            type="button"
-            className={primaryButton}
-            onClick={() => {
-              setForm(empty);
-              setSaved(false);
-              setOpen(true);
-            }}
-          >
-            + Add Route
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={secondaryButton}
+              onClick={() => {
+                setCategoryForm(emptyCategory);
+                setSaved(false);
+                setCategoryOpen(true);
+              }}
+            >
+              + Add category
+            </button>
+            <button
+              type="button"
+              className={primaryButton}
+              onClick={() => {
+                setForm(empty);
+                setSaved(false);
+                setOpen(true);
+              }}
+            >
+              + Add Route
+            </button>
+          </div>
         ) : null}
       </header>
       {error ? <p className="text-[13px] text-[#c45b66]">{error}</p> : null}
+      {categories.length ? (
+        <section className={glassPanel}>
+          <div className="px-4 py-3">
+            <h2 className="text-[15px] font-semibold text-navy">Route categories</h2>
+          </div>
+          <div className={tableScrollClass}>
+            <table className="w-full min-w-[480px] text-left">
+              <thead>
+                <tr className={tableHead}>
+                  {["Category", "Status", ""].map((heading) => (
+                    <th key={heading || "actions"} className="px-4 py-3 font-semibold">
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {categories.map((row) => (
+                  <tr key={row.id} className="border-t border-navy/5 text-[13.5px] text-navy">
+                    <td className="px-4 py-3 font-semibold">{row.name}</td>
+                    <td className="px-4 py-3">
+                      <StatusPill value={row.isActive ? "Active" : "Inactive"} />
+                    </td>
+                    <td className="px-4 py-3">
+                      {caps?.canManageRoutes ? (
+                        <button
+                          type="button"
+                          className="text-[13px] font-semibold text-navy underline-offset-2 hover:underline"
+                          onClick={() => {
+                            setCategoryForm({ id: row.id, name: row.name });
+                            setSaved(false);
+                            setCategoryOpen(true);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
       {rows.length === 0 ? (
         <section className={cn(glassPanel, "flex flex-col items-start gap-3 py-10")}>
           <SchoolIconWell icon={Route} />
@@ -106,7 +189,7 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
             <table className="w-full min-w-[760px] text-left">
               <thead>
                 <tr className={tableHead}>
-                  {["Route", "Fare", "Billing", "Bus", "Driver", "Status", ""].map((heading) => (
+                  {["Route", "Category", "Fare", "Billing", "Bus", "Driver", "Status", ""].map((heading) => (
                     <th key={heading || "actions"} className="px-4 py-3 font-semibold">
                       {heading}
                     </th>
@@ -120,6 +203,7 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
                       {row.name}
                       {row.details ? <span className="block text-[12px] font-normal text-slate-500">{row.details}</span> : null}
                     </td>
+                    <td className="px-4 py-3">{row.categoryName || "—"}</td>
                     <td className="px-4 py-3">{formatTzs(row.price)}</td>
                     <td className="px-4 py-3">{transportBillingFrequencyLabel(row.billingFrequency)}</td>
                     <td className="px-4 py-3">{row.busRegistration || "—"}</td>
@@ -141,6 +225,7 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
                                   details: row.details,
                                   price: String(row.price),
                                   billingFrequency: row.billingFrequency ?? "",
+                                  categoryId: row.categoryId ?? "",
                                   busId: row.busId ?? "",
                                   isActive: row.isActive,
                                 });
@@ -205,6 +290,19 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
               </select>
             </label>
             <label className="block">
+              <span className="mb-1.5 block text-[12px] font-medium text-slate-500">Category</span>
+              <select className={inputClass} value={form.categoryId} onChange={(event) => setForm((p) => ({ ...p, categoryId: event.target.value }))}>
+                <option value="">No category</option>
+                {categories
+                  .filter((row) => row.isActive || row.id === form.categoryId)
+                  .map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="block">
               <span className="mb-1.5 block text-[12px] font-medium text-slate-500">Assigned bus</span>
               <select className={inputClass} value={form.busId} onChange={(event) => setForm((p) => ({ ...p, busId: event.target.value }))}>
                 <option value="">None</option>
@@ -220,6 +318,24 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
               Active
             </label>
           </div>
+        </ContainedDrawer>
+      ) : null}
+      {categoryOpen ? (
+        <ContainedDrawer
+          title={categoryForm.id ? "Edit category" : "Add category"}
+          onClose={() => setCategoryOpen(false)}
+          busy={busy}
+          footer={
+            <>
+              <DrawerCancel disabled={busy} />
+              <SchoolWorkflowButton className={primaryButton} busy={busy} confirmed={saved} idleLabel="Save category" onClick={saveCategory} />
+            </>
+          }
+        >
+          <label className="block pb-4">
+            <span className="mb-1.5 block text-[12px] font-medium text-slate-500">Category name</span>
+            <input className={inputClass} value={categoryForm.name} onChange={(event) => setCategoryForm((current) => ({ ...current, name: event.target.value }))} />
+          </label>
         </ContainedDrawer>
       ) : null}
     </div>

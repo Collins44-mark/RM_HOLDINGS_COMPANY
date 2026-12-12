@@ -7,6 +7,7 @@ import { requireAuth } from "@/lib/auth/session";
 import { isOwnerRole } from "@/lib/auth/rbac";
 import { matchPermission } from "@/lib/config/permissions";
 import {
+  isSchoolMissingRelation,
   isSchoolUnconfiguredRead,
   mapSchoolDbError,
   requireAnySchoolPermission,
@@ -26,6 +27,7 @@ import {
   type TransportMaintenanceRow,
   type TransportPeriod,
   type TransportRecentService,
+  type TransportRouteCategory,
   type TransportRouteRow,
   type TransportStaffOption,
   type TransportSummary,
@@ -352,6 +354,8 @@ export async function getTransportOverviewAction(input: { period?: TransportPeri
       details: String(row.details ?? ""),
       price: num(row.price),
       billingFrequency: parseTransportBillingFrequency(row.billing_frequency),
+      categoryId: null,
+      categoryName: "",
       busId: row.bus_id ? String(row.bus_id) : null,
       busRegistration: row.bus_id ? (busReg.get(String(row.bus_id)) ?? "") : "",
       driverName: row.bus_id ? (driverByBus.get(String(row.bus_id)) ?? "") : "",
@@ -683,16 +687,36 @@ export async function getTransportRoutesWorkspaceAction() {
     const user = await requireAuth();
     const { supabase, businessUnitId } = await requireAnySchoolPermission([VIEW, ROUTES_VIEW, BUSES_VIEW]);
     const { page, from, to, pageSize } = schoolPageRange(1);
-    const [routesRes, buses] = await Promise.all([
+    const [categoriesRes, buses] = await Promise.all([
       supabase
+        .from("sch_transport_route_categories")
+        .select("id, name, is_active")
+        .eq("business_unit_id", businessUnitId)
+        .order("name"),
+      loadBusOptions(supabase, businessUnitId),
+    ]);
+    let routesRes = await supabase
+      .from("sch_transport_routes")
+      .select("id, name, details, price, billing_frequency, category_id, bus_id, is_active", { count: "exact" })
+      .eq("business_unit_id", businessUnitId)
+      .order("name")
+      .range(from, to);
+    if (routesRes.error && isSchoolMissingRelation(routesRes.error)) {
+      routesRes = await supabase
         .from("sch_transport_routes")
         .select("id, name, details, price, billing_frequency, bus_id, is_active", { count: "exact" })
         .eq("business_unit_id", businessUnitId)
         .order("name")
-        .range(from, to),
-      loadBusOptions(supabase, businessUnitId),
-    ]);
+        .range(from, to);
+    }
     if (routesRes.error && !isSchoolUnconfiguredRead(routesRes.error)) mapSchoolDbError(routesRes.error, "load");
+    if (categoriesRes.error && !isSchoolUnconfiguredRead(categoriesRes.error)) mapSchoolDbError(categoriesRes.error, "load");
+    const categories: TransportRouteCategory[] = (categoriesRes.data ?? []).map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      isActive: Boolean(row.is_active),
+    }));
+    const categoryName = new Map(categories.map((row) => [row.id, row.name]));
     const busIds = [...new Set((routesRes.data ?? []).map((row) => (row.bus_id ? String(row.bus_id) : "")).filter(Boolean))];
     const drivers = await currentDrivers(supabase, businessUnitId, busIds);
     const busMap = new Map(buses.map((row) => [row.id, row.registrationNumber]));
@@ -702,12 +726,21 @@ export async function getTransportRoutesWorkspaceAction() {
       details: String(row.details ?? ""),
       price: num(row.price),
       billingFrequency: parseTransportBillingFrequency(row.billing_frequency),
+      categoryId: "category_id" in row && row.category_id ? String(row.category_id) : null,
+      categoryName: row.category_id ? (categoryName.get(String(row.category_id)) ?? "") : "",
       busId: row.bus_id ? String(row.bus_id) : null,
       busRegistration: row.bus_id ? (busMap.get(String(row.bus_id)) ?? "") : "",
       driverName: row.bus_id ? (drivers.get(String(row.bus_id))?.name ?? "") : "",
       isActive: Boolean(row.is_active),
     }));
-    return { ok: true as const, routes, buses, page: schoolPageMeta(page, routesRes.count ?? 0, pageSize), capabilities: caps(user) };
+    return {
+      ok: true as const,
+      routes,
+      categories,
+      buses,
+      page: schoolPageMeta(page, routesRes.count ?? 0, pageSize),
+      capabilities: caps(user),
+    };
   } catch (error) {
     return { ok: false as const, error: schoolActionError(error) };
   }
@@ -715,12 +748,48 @@ export async function getTransportRoutesWorkspaceAction() {
 
 export type TransportRoutesWorkspace = Awaited<ReturnType<typeof getTransportRoutesWorkspaceAction>>;
 
+export async function saveTransportRouteCategoryAction(input: { id?: string; name: string }) {
+  try {
+    const { supabase, businessUnitId } = await requireAnySchoolPermission([ROUTES_CREATE, ROUTES_EDIT]);
+    const name = str(input.name);
+    if (name.length < 2 || name.length > 80) throw new SchoolError("Enter a category name.", "VALIDATION");
+    const payload = { business_unit_id: businessUnitId, name, is_active: true };
+    const result = input.id
+      ? await supabase
+          .from("sch_transport_route_categories")
+          .update({ name })
+          .eq("id", str(input.id))
+          .eq("business_unit_id", businessUnitId)
+          .select("id")
+          .maybeSingle()
+      : await supabase.from("sch_transport_route_categories").insert(payload).select("id").maybeSingle();
+    if (result.error) {
+      if (result.error.code === "23505") throw new SchoolError("That category name is already in use.", "CONFLICT");
+      if (isSchoolMissingRelation(result.error)) {
+        throw new SchoolError("Route categories are not ready yet. Apply the latest database migration.", "DATABASE");
+      }
+      mapSchoolDbError(result.error, "save");
+    }
+    await audit({
+      action: input.id ? "school.route_category_updated" : "school.route_category_created",
+      description: `Route category ${input.id ? "updated" : "created"} · ${name}`,
+      entityType: "sch_transport_route_categories",
+      entityId: String(result.data?.id ?? input.id ?? ""),
+      businessUnitId,
+    });
+    return { ok: true as const };
+  } catch (error) {
+    return { ok: false as const, error: schoolActionError(error) };
+  }
+}
+
 export async function saveTransportRouteAction(input: {
   id?: string;
   name: string;
   details: string;
   price: string;
   billingFrequency: string;
+  categoryId: string;
   busId: string;
   isActive: boolean;
 }) {
@@ -731,7 +800,18 @@ export async function saveTransportRouteAction(input: {
     const price = num(input.price);
     if (price < 0) throw new SchoolError("Route price cannot be negative.", "VALIDATION");
     const billingFrequency = parseTransportBillingFrequency(input.billingFrequency);
+    const categoryId = str(input.categoryId) || null;
     const busId = str(input.busId) || null;
+    if (categoryId) {
+      const category = await supabase
+        .from("sch_transport_route_categories")
+        .select("id, is_active")
+        .eq("business_unit_id", businessUnitId)
+        .eq("id", categoryId)
+        .maybeSingle();
+      if (!category.data) throw new SchoolError("Route category was not found.", "NOT_FOUND");
+      if (!category.data.is_active) throw new SchoolError("Choose an active route category.", "VALIDATION");
+    }
     if (busId) {
       const bus = await supabase
         .from("sch_buses")
@@ -748,12 +828,22 @@ export async function saveTransportRouteAction(input: {
       details: str(input.details),
       price,
       billing_frequency: billingFrequency,
+      category_id: categoryId,
       bus_id: busId,
       is_active: Boolean(input.isActive),
     };
-    const result = input.id
+    let result = input.id
       ? await supabase.from("sch_transport_routes").update(payload).eq("id", str(input.id)).eq("business_unit_id", businessUnitId).select("id").maybeSingle()
       : await supabase.from("sch_transport_routes").insert(payload).select("id").maybeSingle();
+    if (result.error && isSchoolMissingRelation(result.error) && /category/i.test(result.error.message)) {
+      if (categoryId) {
+        throw new SchoolError("Route categories are not ready yet. Apply the latest database migration.", "DATABASE");
+      }
+      const { category_id: _categoryId, ...legacy } = payload;
+      result = input.id
+        ? await supabase.from("sch_transport_routes").update(legacy).eq("id", str(input.id)).eq("business_unit_id", businessUnitId).select("id").maybeSingle()
+        : await supabase.from("sch_transport_routes").insert(legacy).select("id").maybeSingle();
+    }
     if (result.error) {
       if (result.error.code === "23505") throw new SchoolError("That route name is already in use.", "CONFLICT");
       mapSchoolDbError(result.error, "save");
