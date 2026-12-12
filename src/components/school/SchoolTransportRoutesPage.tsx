@@ -18,6 +18,7 @@ import {
   StatusPill,
   tableHead,
   tableScrollClass,
+  filterClass,
 } from "@/components/supermarket/purchasing-ui";
 import { SchoolIconWell, SchoolWorkflowButton } from "@/components/school/school-ui";
 import { SchoolPagination } from "@/components/school/SchoolPagination";
@@ -47,6 +48,7 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
   const [categoryForm, setCategoryForm] = useState(emptyCategory);
   const [open, setOpen] = useState(false);
   const [categoryOpen, setCategoryOpen] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const lock = useRef(false);
@@ -82,6 +84,8 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
     });
   }
 
+  const visibleRows = categoryFilter ? rows.filter((row) => row.categoryId === categoryFilter) : rows;
+
   function save() {
     if (lock.current) return;
     lock.current = true;
@@ -105,8 +109,27 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
           <h1 className="text-[26px] font-semibold tracking-[-0.045em] text-navy">Routes</h1>
           <p className="mt-1 text-[13.5px] text-slate-500">Configure school transport routes and prices.</p>
         </div>
-        {caps?.canManageRoutes ? (
-          <div className="flex flex-wrap gap-2">
+        {caps?.canManageRoutes || categories.length ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="block w-[13rem] max-w-full">
+              <span className="sr-only">Category</span>
+              <select
+                className={filterClass}
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value)}
+              >
+                <option value="">All categories</option>
+                {categories
+                  .filter((row) => row.isActive)
+                  .map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {caps?.canManageRoutes ? (
+              <>
             <button
               type="button"
               className={secondaryButton}
@@ -129,55 +152,12 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
             >
               + Add Route
             </button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </header>
       {error ? <p className="text-[13px] text-[#c45b66]">{error}</p> : null}
-      {categories.length ? (
-        <section className={glassPanel}>
-          <div className="px-4 py-3">
-            <h2 className="text-[15px] font-semibold text-navy">Route categories</h2>
-          </div>
-          <div className={tableScrollClass}>
-            <table className="w-full min-w-[480px] text-left">
-              <thead>
-                <tr className={tableHead}>
-                  {["Category", "Status", ""].map((heading) => (
-                    <th key={heading || "actions"} className="px-4 py-3 font-semibold">
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {categories.map((row) => (
-                  <tr key={row.id} className="border-t border-navy/5 text-[13.5px] text-navy">
-                    <td className="px-4 py-3 font-semibold">{row.name}</td>
-                    <td className="px-4 py-3">
-                      <StatusPill value={row.isActive ? "Active" : "Inactive"} />
-                    </td>
-                    <td className="px-4 py-3">
-                      {caps?.canManageRoutes ? (
-                        <button
-                          type="button"
-                          className="text-[13px] font-semibold text-navy underline-offset-2 hover:underline"
-                          onClick={() => {
-                            setCategoryForm({ id: row.id, name: row.name });
-                            setSaved(false);
-                            setCategoryOpen(true);
-                          }}
-                        >
-                          Edit
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
       {rows.length === 0 ? (
         <section className={cn(glassPanel, "flex flex-col items-start gap-3 py-10")}>
           <SchoolIconWell icon={Route} />
@@ -189,7 +169,7 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
             <table className="w-full min-w-[760px] text-left">
               <thead>
                 <tr className={tableHead}>
-                  {["Route", "Category", "Fare", "Billing", "Bus", "Driver", "Status", ""].map((heading) => (
+                  {["Route", "Fare", "Billing", "Bus", "Driver", "Status", ""].map((heading) => (
                     <th key={heading || "actions"} className="px-4 py-3 font-semibold">
                       {heading}
                     </th>
@@ -197,13 +177,19 @@ export function SchoolTransportRoutesPage({ initial }: { initial: TransportRoute
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {visibleRows.length === 0 ? (
+                  <tr className="border-t border-navy/5 text-[13.5px] text-slate-500">
+                    <td className="px-4 py-6" colSpan={7}>
+                      No routes in this category.
+                    </td>
+                  </tr>
+                ) : null}
+                {visibleRows.map((row) => (
                   <tr key={row.id} className="border-t border-navy/5 text-[13.5px] text-navy">
                     <td className="px-4 py-3 font-semibold">
                       {row.name}
                       {row.details ? <span className="block text-[12px] font-normal text-slate-500">{row.details}</span> : null}
                     </td>
-                    <td className="px-4 py-3">{row.categoryName || "—"}</td>
                     <td className="px-4 py-3">{formatTzs(row.price)}</td>
                     <td className="px-4 py-3">{transportBillingFrequencyLabel(row.billingFrequency)}</td>
                     <td className="px-4 py-3">{row.busRegistration || "—"}</td>
