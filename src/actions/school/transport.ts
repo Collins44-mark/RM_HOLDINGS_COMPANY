@@ -695,20 +695,12 @@ export async function getTransportRoutesWorkspaceAction() {
         .order("name"),
       loadBusOptions(supabase, businessUnitId),
     ]);
-    let routesRes = await supabase
+    const routesRes = await supabase
       .from("sch_transport_routes")
       .select("id, name, details, price, billing_frequency, category_id, bus_id, is_active", { count: "exact" })
       .eq("business_unit_id", businessUnitId)
       .order("name")
       .range(from, to);
-    if (routesRes.error && isSchoolMissingRelation(routesRes.error)) {
-      routesRes = await supabase
-        .from("sch_transport_routes")
-        .select("id, name, details, price, billing_frequency, bus_id, is_active", { count: "exact" })
-        .eq("business_unit_id", businessUnitId)
-        .order("name")
-        .range(from, to);
-    }
     if (routesRes.error && !isSchoolUnconfiguredRead(routesRes.error)) mapSchoolDbError(routesRes.error, "load");
     if (categoriesRes.error && !isSchoolUnconfiguredRead(categoriesRes.error)) mapSchoolDbError(categoriesRes.error, "load");
     const categories: TransportRouteCategory[] = (categoriesRes.data ?? []).map((row) => ({
@@ -726,7 +718,7 @@ export async function getTransportRoutesWorkspaceAction() {
       details: String(row.details ?? ""),
       price: num(row.price),
       billingFrequency: parseTransportBillingFrequency(row.billing_frequency),
-      categoryId: "category_id" in row && row.category_id ? String(row.category_id) : null,
+      categoryId: row.category_id ? String(row.category_id) : null,
       categoryName: row.category_id ? (categoryName.get(String(row.category_id)) ?? "") : "",
       busId: row.bus_id ? String(row.bus_id) : null,
       busRegistration: row.bus_id ? (busMap.get(String(row.bus_id)) ?? "") : "",
