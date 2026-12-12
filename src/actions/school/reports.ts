@@ -30,6 +30,7 @@ import {
 } from "@/lib/school/report-types";
 import { schoolExpenseMethodLabel, schoolExpenseSourceLabel } from "@/lib/school/expense-types";
 import { parseMoney, readSalaryDeduction, remainingSalary, salaryPeriodFromRange } from "@/lib/school/salary";
+import { statutoryContributions, statutorySettingsFromRow, contributionMonths } from "@/lib/school/statutory-contributions";
 import { formatCompactStaffNumber } from "@/lib/school/student-number";
 import { catalogLookup, loadSchoolStructureCatalog } from "@/lib/school/structure-catalog";
 import { loadSchoolStructureScope } from "@/lib/school/structure-scope";
@@ -963,6 +964,92 @@ async function loadTransport(ctx: SchoolContext, input: SchoolReportLoadInput, b
   };
 }
 
+async function loadStatutory(ctx: SchoolContext, input: SchoolReportLoadInput, base: SchoolReportWorkspace) {
+  const mode = str(input.status) === "nssf" || str(input.status) === "wcf" ? str(input.status) : "all";
+  const pageSize = input.exportAll ? 500 : parseSchoolPageSize(input.pageSize);
+  const list = await ctx.supabase
+    .from("sch_staff")
+    .select(
+      "id, staff_number, first_name, middle_name, last_name, job_title, employment_status, employment_date, monthly_salary, nssf_enabled, nssf_employee_percent, wcf_enabled, wcf_percent",
+    )
+    .eq("business_unit_id", ctx.businessUnitId)
+    .order("first_name")
+    .limit(500);
+  if (list.error) {
+    if (isSchoolUnconfiguredRead(list.error)) {
+      throw new SchoolError("NSSF and WCF reports are not ready yet. Apply the latest database migration.", "NOT_CONFIGURED");
+    }
+    mapSchoolDbError(list.error, "load");
+  }
+  const needle = str(input.q).toLowerCase();
+  const matched = (list.data ?? [])
+    .map((row) => {
+      const salary = parseMoney(row.monthly_salary);
+      const settings = statutorySettingsFromRow(row);
+      const months = contributionMonths(base.from, base.to, str(row.employment_date));
+      const monthly = statutoryContributions({ monthlySalary: salary, ...settings });
+      const name = [row.first_name, row.middle_name, row.last_name].map((part) => str(part)).filter(Boolean).join(" ");
+      return {
+        name,
+        staffNumber: formatCompactStaffNumber(str(row.staff_number)),
+        jobTitle: str(row.job_title),
+        salary,
+        months,
+        nssfEnabled: settings.nssfEnabled,
+        wcfEnabled: settings.wcfEnabled,
+        nssf: monthly.nssfAmount == null ? 0 : monthly.nssfAmount * months,
+        wcf: monthly.wcfAmount == null ? 0 : monthly.wcfAmount * months,
+        takeHome: monthly.employeeTakeHome == null ? 0 : monthly.employeeTakeHome * months,
+      };
+    })
+    .filter((row) => {
+      if (row.salary == null || row.months < 1) return false;
+      if (mode === "nssf" && !row.nssfEnabled) return false;
+      if (mode === "wcf" && !row.wcfEnabled) return false;
+      if (mode === "all" && !row.nssfEnabled && !row.wcfEnabled) return false;
+      if (!needle) return true;
+      return `${row.name} ${row.staffNumber} ${row.jobTitle}`.toLowerCase().includes(needle);
+    });
+  const range = schoolPageRange(input.page ?? 1, pageSize);
+  const visible = input.exportAll ? matched : matched.slice(range.from, range.to + 1);
+  const showNssf = mode !== "wcf";
+  const showWcf = mode !== "nssf";
+  const nssfTotal = matched.reduce((sum, row) => sum + (showNssf ? row.nssf : 0), 0);
+  const wcfTotal = matched.reduce((sum, row) => sum + (showWcf ? row.wcf : 0), 0);
+  const takeHomeTotal = matched.reduce((sum, row) => sum + row.takeHome, 0);
+  const modeLabel = mode === "nssf" ? "NSSF" : mode === "wcf" ? "WCF" : "NSSF and WCF";
+  const columns = [
+    { key: "name", label: "Name" },
+    { key: "jobTitle", label: "Job title" },
+    { key: "salary", label: "Monthly salary", align: "right" as const },
+    { key: "months", label: "Months", align: "right" as const },
+    ...(showNssf ? [{ key: "nssf", label: "NSSF", align: "right" as const }] : []),
+    ...(showWcf ? [{ key: "wcf", label: "WCF", align: "right" as const }] : []),
+    { key: "takeHome", label: "Take-home", align: "right" as const },
+  ];
+  return {
+    ...base,
+    cards: [
+      { label: "Employees", value: String(matched.length), hint: modeLabel },
+      ...(showNssf ? [{ label: "NSSF", value: formatTzs(nssfTotal), hint: "Deducted from salary" }] : []),
+      ...(showWcf ? [{ label: "WCF", value: formatTzs(wcfTotal), hint: "Deducted when WCF applies" }] : []),
+      { label: "Take-home salary", value: formatTzs(takeHomeTotal), hint: "Salary after NSSF and WCF" },
+    ],
+    columns,
+    rows: visible.map((row) => ({
+      name: row.name,
+      jobTitle: row.jobTitle || "—",
+      salary: formatTzs(row.salary ?? 0),
+      months: String(row.months),
+      nssf: formatTzs(row.nssf),
+      wcf: formatTzs(row.wcf),
+      takeHome: formatTzs(row.takeHome),
+    })),
+    page: schoolPageMeta(range.page, matched.length, pageSize),
+    filtersNote: `${base.periodLabel} · ${modeLabel}`,
+  };
+}
+
 export async function loadSchoolReportsWorkspaceAction(input: SchoolReportLoadInput = {}) {
   try {
     const user = await requireAuth();
@@ -978,6 +1065,7 @@ export async function loadSchoolReportsWorkspaceAction(input: SchoolReportLoadIn
     if (kind === "admissions") return { ok: true as const, workspace: await loadAdmissions(ctx, input, base) };
     if (kind === "students") return { ok: true as const, workspace: await loadStudents(ctx, input, base, user) };
     if (kind === "parents") return { ok: true as const, workspace: await loadParents(ctx, input, base) };
+    if (kind === "statutory") return { ok: true as const, workspace: await loadStatutory(ctx, input, base) };
     return { ok: true as const, workspace: await loadTransport(ctx, input, base) };
   } catch (error) {
     return { ok: false as const, error: schoolActionError(error) };

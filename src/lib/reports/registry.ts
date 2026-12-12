@@ -172,6 +172,13 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     description: "Posted fuel and maintenance expenses by bus.",
     exports: ["pdf"],
   },
+  {
+    id: "school-statutory",
+    module: "school",
+    label: "NSSF & WCF Report",
+    description: "Employee NSSF and employer WCF for the selected period.",
+    exports: ["pdf"],
+  },
   ...REPORT_MODULES.flatMap((group) =>
     REPORT_TYPES[group.id]
       .filter((report) => report.id !== "individual" && report.id !== "statement")

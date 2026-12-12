@@ -175,6 +175,20 @@ function columnsFor(
     };
   }
 
+  if (kind === "statutory") {
+    const specs: Spec[] = [
+      { key: "no", label: "No.", min: 22, weight: 0.35, align: "center" },
+      ...workspace.columns.map((col) => ({
+        key: col.key,
+        label: col.label,
+        min: col.align === "right" ? 62 : col.key === "name" ? 110 : 72,
+        weight: col.key === "name" ? 1.8 : 1,
+        align: (col.align === "right" ? "right" : "left") as PdfAlign,
+      })),
+    ];
+    return { columns: allocate(specs, contentW), rows: numbered(source) };
+  }
+
   if (keys.has("description") && keys.has("date") && !keys.has("student")) {
     return {
       columns: allocate(

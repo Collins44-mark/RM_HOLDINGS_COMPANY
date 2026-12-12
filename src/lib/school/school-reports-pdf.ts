@@ -20,7 +20,8 @@ export async function exportSchoolReportPdf(workspace: SchoolReportWorkspace) {
     registryId === "school-admissions" ||
     registryId === "school-students" ||
     registryId === "school-parents" ||
-    registryId === "school-transport"
+    registryId === "school-transport" ||
+    registryId === "school-statutory"
   ) {
     await recordReportExportAction({ kind: registryId, period: workspace.periodLabel });
   }

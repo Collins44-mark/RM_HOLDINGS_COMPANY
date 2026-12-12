@@ -15,6 +15,7 @@ const schema = z.object({
     "school-students",
     "school-parents",
     "school-transport",
+    "school-statutory",
   ]),
   period: z.string().max(80).optional(),
 });
@@ -29,7 +30,8 @@ export async function recordReportExportAction(input: {
     | "school-admissions"
     | "school-students"
     | "school-parents"
-    | "school-transport";
+    | "school-transport"
+    | "school-statutory";
   period?: string;
 }) {
   const user = await getVerifiedAuthUser();

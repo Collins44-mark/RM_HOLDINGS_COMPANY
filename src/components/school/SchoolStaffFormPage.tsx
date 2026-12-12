@@ -18,6 +18,13 @@ import { SchoolField, SchoolWorkflowButton } from "@/components/school/school-ui
 import { glassPanel, inputClass, primaryButton } from "@/components/supermarket/purchasing-ui";
 import { writeStaffFlash } from "@/lib/school/staff-flash";
 import { formatCompactStaffNumber } from "@/lib/school/student-number";
+import { parseMoney } from "@/lib/school/salary";
+import {
+  DEFAULT_NSSF_EMPLOYEE_PERCENT,
+  DEFAULT_WCF_PERCENT,
+  parseContributionPercent,
+  statutoryContributions,
+} from "@/lib/school/statutory-contributions";
 
 const MANAGE_ROLES_HREF = "/owner/users?view=roles";
 
@@ -69,6 +76,10 @@ export function SchoolStaffFormPage({
     payday: staff?.payday ?? 28,
     salaryActive: staff?.salaryActive ?? true,
     salaryBusinessUnitId: staff?.salaryBusinessUnitId ?? "",
+    nssfEnabled: staff?.nssfEnabled ?? true,
+    nssfEmployeePercent: staff?.nssfEmployeePercent ?? DEFAULT_NSSF_EMPLOYEE_PERCENT,
+    wcfEnabled: staff?.wcfEnabled ?? true,
+    wcfPercent: staff?.wcfPercent ?? DEFAULT_WCF_PERCENT,
   });
   const [saveError, setSaveError] = useState<string | null>(staff ? null : error);
   const [busy, setBusy] = useState(false);
@@ -306,8 +317,90 @@ export function SchoolStaffFormPage({
               </select>
             </SchoolField>
           </div>
+          <StatutoryContributions form={form} onChange={patch} />
         </section>
       ) : null}
+    </div>
+  );
+}
+
+function moneyLabel(value: number | null) {
+  return value == null ? "—" : value.toLocaleString("en-TZ");
+}
+
+function StatutoryContributions({
+  form,
+  onChange,
+}: {
+  form: StaffFormInput;
+  onChange: (next: Partial<StaffFormInput>) => void;
+}) {
+  const salary = parseMoney(form.monthlySalary);
+  const nssfPercent = parseContributionPercent(form.nssfEmployeePercent) ?? DEFAULT_NSSF_EMPLOYEE_PERCENT;
+  const wcfPercent = parseContributionPercent(form.wcfPercent) ?? DEFAULT_WCF_PERCENT;
+  const preview = statutoryContributions({
+    monthlySalary: salary,
+    nssfEnabled: form.nssfEnabled !== false,
+    nssfEmployeePercent: nssfPercent,
+    wcfEnabled: form.wcfEnabled !== false,
+    wcfPercent,
+  });
+
+  return (
+    <div className="space-y-3 border-t border-navy/10 pt-4">
+      <h3 className="text-[14px] font-semibold text-navy">Statutory Contributions</h3>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-[13.5px] text-navy">
+            <input
+              type="checkbox"
+              checked={form.nssfEnabled !== false}
+              onChange={(event) => onChange({ nssfEnabled: event.target.checked })}
+            />
+            Enable NSSF
+          </label>
+          <SchoolField label="Employee NSSF contribution (%)">
+            <input
+              className={inputClass}
+              inputMode="decimal"
+              value={form.nssfEmployeePercent ?? ""}
+              onChange={(event) => onChange({ nssfEmployeePercent: event.target.value })}
+            />
+          </SchoolField>
+        </div>
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-[13.5px] text-navy">
+            <input
+              type="checkbox"
+              checked={form.wcfEnabled !== false}
+              onChange={(event) => onChange({ wcfEnabled: event.target.checked })}
+            />
+            Enable WCF
+          </label>
+          <SchoolField label="Employer WCF contribution (%)">
+            <input
+              className={inputClass}
+              inputMode="decimal"
+              value={form.wcfPercent ?? ""}
+              onChange={(event) => onChange({ wcfPercent: event.target.value })}
+            />
+          </SchoolField>
+        </div>
+      </div>
+      <div className="space-y-1 text-[12.5px] text-slate-500">
+        <p>
+          NSSF amount: <span className="font-semibold text-navy">{moneyLabel(preview.nssfAmount)}</span>
+          <span> · deducted from the employee salary</span>
+        </p>
+        <p>
+          WCF amount: <span className="font-semibold text-navy">{moneyLabel(preview.wcfAmount)}</span>
+          <span> · deducted when WCF applies</span>
+        </p>
+        <p>
+          Employee take-home: <span className="font-semibold text-navy">{moneyLabel(preview.employeeTakeHome)}</span>
+          <span> · salary after the applicable deductions</span>
+        </p>
+      </div>
     </div>
   );
 }

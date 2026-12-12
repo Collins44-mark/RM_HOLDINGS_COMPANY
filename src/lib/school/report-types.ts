@@ -1,7 +1,7 @@
 import type { SchoolPageMeta } from "@/lib/school/pagination";
 import type { ReportPeriod } from "@/lib/data/report-period";
 
-export const SCHOOL_REPORT_KINDS = ["finance", "admissions", "students", "parents", "transport"] as const;
+export const SCHOOL_REPORT_KINDS = ["finance", "admissions", "students", "parents", "transport", "statutory"] as const;
 export type SchoolReportKind = (typeof SCHOOL_REPORT_KINDS)[number];
 
 export const SCHOOL_FINANCE_SLICES = ["all", "fees", "expenses", "salaries"] as const;
@@ -64,6 +64,13 @@ export const SCHOOL_REPORT_DEFS: SchoolReportKindDef[] = [
     description: "Posted fuel and maintenance expenses by bus.",
     registryId: "school-transport",
     permissions: ["school.transport.view", "school.expenses.view", "school.buses.view", "school.fuel.view", "school.maintenance.view"],
+  },
+  {
+    id: "statutory",
+    label: "NSSF & WCF Report",
+    description: "Employee NSSF and employer WCF for the selected period.",
+    registryId: "school-statutory",
+    permissions: ["school.payroll.view"],
   },
 ];
 

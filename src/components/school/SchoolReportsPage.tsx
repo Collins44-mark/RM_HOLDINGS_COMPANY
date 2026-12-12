@@ -11,6 +11,7 @@ import {
   UserPlus,
   Users,
   Wallet,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -54,6 +55,7 @@ const REPORT_CARDS: Array<{ id: SchoolReportKind; icon: LucideIcon; blurb: strin
   { id: "students", icon: GraduationCap, blurb: "Registered students with level, class, stream and status." },
   { id: "parents", icon: Users, blurb: "Guardians and their linked students." },
   { id: "transport", icon: Bus, blurb: "Posted fuel and maintenance expenses by bus." },
+  { id: "statutory", icon: ShieldCheck, blurb: "NSSF and WCF for the selected period. Choose NSSF, WCF, or both." },
 ];
 
 function emptyWorkspace(kind: SchoolReportKind): SchoolReportWorkspace {
@@ -314,7 +316,7 @@ export function SchoolReportsPage({
   const showSelection = !embedded && !controlledKind && selected === null;
   const financeFees = kind === "finance" && slice !== "expenses" && slice !== "salaries";
   const financeExpenses = kind === "finance" && slice === "expenses";
-  const showPeriod = kind === "finance" || kind === "admissions" || kind === "transport";
+  const showPeriod = kind === "finance" || kind === "admissions" || kind === "transport" || kind === "statutory";
   const showYear = kind === "admissions" || kind === "students" || financeFees;
   const showPlacement = kind === "admissions" || kind === "students" || kind === "parents" || financeFees;
   const currentView = Boolean(selected || controlledKind) && workspace.kind === (selected ?? kind);
@@ -421,6 +423,19 @@ export function SchoolReportsPage({
           load({ page: 1, q });
         }}
       >
+        {kind === "statutory" ? (
+          <select
+            className={cn(filterClass, "w-auto min-w-[9rem]", pendingRing("status", status))}
+            value={status === "nssf" || status === "wcf" ? status : ""}
+            onChange={(event) => {
+              load({ status: event.target.value, page: 1 });
+            }}
+          >
+            <option value="">NSSF and WCF</option>
+            <option value="nssf">NSSF</option>
+            <option value="wcf">WCF</option>
+          </select>
+        ) : null}
         {kind === "finance" ? (
           <select
             className={cn(filterClass, "w-auto min-w-[9rem]", pendingRing("slice", slice))}

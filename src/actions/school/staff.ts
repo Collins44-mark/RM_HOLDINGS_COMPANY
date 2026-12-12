@@ -20,6 +20,11 @@ import {
 import { schoolPageMeta, schoolPageRange } from "@/lib/school/pagination";
 import { parseMoney, parsePayday } from "@/lib/school/salary";
 import { formatCompactStaffNumber } from "@/lib/school/student-number";
+import {
+  parseContributionPercent,
+  statutoryContributions,
+  statutorySettingsFromRow,
+} from "@/lib/school/statutory-contributions";
 import { upsertSalaryArrangement } from "@/lib/school/salary-arrangement";
 import { publicEmail } from "@/lib/auth/identifiers";
 import {
@@ -68,6 +73,13 @@ export type StaffListRow = {
   allowsAcademicAssignments: boolean;
   hasSystemAccess: boolean;
   monthlySalary: number | null;
+  nssfEnabled: boolean;
+  nssfEmployeePercent: number;
+  nssfAmount: number | null;
+  wcfEnabled: boolean;
+  wcfPercent: number;
+  wcfAmount: number | null;
+  takeHomeAmount: number | null;
 };
 
 export type StaffAssignmentRow = {
@@ -111,6 +123,10 @@ export type StaffProfile = {
   payday: number;
   salaryActive: boolean;
   salaryBusinessUnitId: string;
+  nssfEnabled: boolean;
+  nssfEmployeePercent: number;
+  wcfEnabled: boolean;
+  wcfPercent: number;
   hasSystemAccess: boolean;
   linkedAccountName: string;
   linkedAccountEmail: string;
@@ -138,6 +154,10 @@ export type StaffFormInput = {
   payday?: number | string | null;
   salaryActive?: boolean;
   salaryBusinessUnitId?: string;
+  nssfEnabled?: boolean;
+  nssfEmployeePercent?: number | string | null;
+  wcfEnabled?: boolean;
+  wcfPercent?: number | string | null;
 };
 
 export type StaffAssignmentInput = {
@@ -158,6 +178,29 @@ function str(value: unknown) {
 
 const STAFF_CATALOG_LIMIT = 200;
 let cachedStaffListSelect: string | null = null;
+
+function contributionColumns(select: string) {
+  if (!select.includes("monthly_salary") || select.includes("nssf_enabled")) return select;
+  return select.replace(
+    "monthly_salary",
+    "monthly_salary, nssf_enabled, nssf_employee_percent, wcf_enabled, wcf_percent",
+  );
+}
+
+function missingContributionColumn(error: { message?: string; code?: string } | null) {
+  return /nssf_|wcf_/.test(`${error?.code ?? ""} ${error?.message ?? ""}`);
+}
+
+function listedContributions(salary: number | null, row: Record<string, unknown>) {
+  const settings = statutorySettingsFromRow(row);
+  const amounts = statutoryContributions({ monthlySalary: salary, ...settings });
+  return {
+    ...settings,
+    nssfAmount: salary == null ? null : amounts.nssfAmount,
+    wcfAmount: salary == null ? null : amounts.wcfAmount,
+    takeHomeAmount: salary == null ? null : amounts.employeeTakeHome,
+  };
+}
 
 function staffListSelects(payrollSelect: string) {
   return [
@@ -523,7 +566,9 @@ export async function listSchoolStaffAction(input: { page?: number; q?: string; 
     const { supabase, businessUnitId } = await requireSchoolPermission(VIEW);
     const { page, pageSize } = schoolPageRange(input.page ?? 1);
     const payrollSelect = canViewPayroll(user) ? ", monthly_salary" : "";
-    const variants = cachedStaffListSelect ? [cachedStaffListSelect] : staffListSelects(payrollSelect);
+    const variants = cachedStaffListSelect
+      ? [cachedStaffListSelect]
+      : [...staffListSelects(contributionColumns(payrollSelect)), ...staffListSelects(payrollSelect)];
     let result: { data: unknown[] | null; error: { message?: string; code?: string } | null; count?: number | null } = {
       data: null,
       error: { message: "Staff list was not loaded." },
@@ -574,6 +619,17 @@ export async function listSchoolStaffAction(input: { page?: number; q?: string; 
           allowsAcademicAssignments: allowsAcademicDuty(readKind(type?.kind), position?.allows_academic_assignments),
           hasSystemAccess: Boolean(str(row.profile_id) || str(row.user_id)),
           monthlySalary: canViewPayroll(user) ? parseMoney(row.monthly_salary) : null,
+          ...(canViewPayroll(user)
+            ? listedContributions(parseMoney(row.monthly_salary), row)
+            : {
+                nssfEnabled: false,
+                nssfEmployeePercent: 0,
+                nssfAmount: null,
+                wcfEnabled: false,
+                wcfPercent: 0,
+                wcfAmount: null,
+                takeHomeAmount: null,
+              }),
         };
       }),
       page: schoolPageMeta(page, result.count ?? rows.length, pageSize),
@@ -594,7 +650,7 @@ export async function getSchoolStaffAction(id: string) {
       data: null,
       error: { message: "Staff member was not loaded." },
     };
-    for (const select of staffDetailSelects()) {
+    for (const select of [...staffDetailSelects().map(contributionColumns), ...staffDetailSelects()]) {
       const next = await supabase
         .from("sch_staff")
         .select(select)
@@ -692,6 +748,9 @@ export async function getSchoolStaffAction(id: string) {
       salaryBusinessUnitId: showSalary
         ? str(arrangement && "cost_business_unit_id" in arrangement ? arrangement.cost_business_unit_id : businessUnitId)
         : "",
+      ...(showSalary
+        ? statutorySettingsFromRow(row)
+        : { nssfEnabled: false, nssfEmployeePercent: 0, wcfEnabled: false, wcfPercent: 0 }),
       hasSystemAccess: Boolean(str(row.profile_id) || str(row.user_id)),
       linkedAccountName: "",
       linkedAccountEmail: "",
@@ -902,6 +961,24 @@ export async function saveSchoolStaffAction(input: StaffFormInput) {
     const payday = canManagePayroll(user) ? parsePayday(input.payday) ?? 28 : undefined;
     const salaryActive = canManagePayroll(user) ? input.salaryActive !== false : undefined;
     const salaryBusinessUnitId = canManagePayroll(user) ? str(input.salaryBusinessUnitId) || businessUnitId : undefined;
+    const nssfEnabled = input.nssfEnabled !== false;
+    const wcfEnabled = input.wcfEnabled !== false;
+    const nssfEmployeePercent = parseContributionPercent(input.nssfEmployeePercent ?? 10);
+    const wcfPercent = parseContributionPercent(input.wcfPercent ?? 0.5);
+    if (canManagePayroll(user) && nssfEmployeePercent == null) {
+      throw new SchoolError("Enter an NSSF percentage between 0 and 100.", "VALIDATION");
+    }
+    if (canManagePayroll(user) && wcfPercent == null) {
+      throw new SchoolError("Enter a WCF percentage between 0 and 100.", "VALIDATION");
+    }
+    const contributions = canManagePayroll(user)
+      ? listedContributions(salary ?? null, {
+          nssf_enabled: nssfEnabled,
+          nssf_employee_percent: nssfEmployeePercent,
+          wcf_enabled: wcfEnabled,
+          wcf_percent: wcfPercent,
+        })
+      : null;
     const payload = {
       business_unit_id: businessUnitId,
       first_name: firstName.slice(0, 80),
@@ -922,6 +999,10 @@ export async function saveSchoolStaffAction(input: StaffFormInput) {
         ? {
             monthly_salary: salary ?? null,
             salary_effective_on: salary == null ? null : salaryEffectiveOn || new Date().toISOString().slice(0, 10),
+            nssf_enabled: nssfEnabled,
+            nssf_employee_percent: nssfEmployeePercent,
+            wcf_enabled: wcfEnabled,
+            wcf_percent: wcfPercent,
           }
         : {}),
     };
@@ -960,6 +1041,15 @@ export async function saveSchoolStaffAction(input: StaffFormInput) {
         allowsAcademicAssignments: allowsAcademicDuty(typeKind),
         hasSystemAccess,
         monthlySalary: canManagePayroll(user) ? salary ?? null : null,
+        ...(contributions ?? {
+          nssfEnabled: false,
+          nssfEmployeePercent: 0,
+          nssfAmount: null,
+          wcfEnabled: false,
+          wcfPercent: 0,
+          wcfAmount: null,
+          takeHomeAmount: null,
+        }),
       };
     }
     async function syncDefaultAllocation(staffId: string) {
@@ -974,6 +1064,23 @@ export async function saveSchoolStaffAction(input: StaffFormInput) {
         isActive: salary == null ? false : salaryActive !== false,
       });
       if (saved.error) throw new SchoolError(saved.error, "DATABASE");
+    }
+    async function writeStaff(existingId: string | null, staffNumber?: string) {
+      const row = staffNumber ? { ...payload, staff_number: staffNumber } : payload;
+      const attempt = existingId
+        ? await supabase.from("sch_staff").update(row).eq("id", existingId).eq("business_unit_id", businessUnitId)
+        : await supabase.from("sch_staff").insert(row).select("id, staff_number").maybeSingle();
+      if (!attempt.error || !missingContributionColumn(attempt.error)) return attempt;
+      const {
+        nssf_enabled: _nssfEnabled,
+        nssf_employee_percent: _nssfPercent,
+        wcf_enabled: _wcfEnabled,
+        wcf_percent: _wcfPercent,
+        ...legacy
+      } = row;
+      return existingId
+        ? supabase.from("sch_staff").update(legacy).eq("id", existingId).eq("business_unit_id", businessUnitId)
+        : supabase.from("sch_staff").insert(legacy).select("id, staff_number").maybeSingle();
     }
     if (existingId) {
       let current = await supabase
@@ -994,7 +1101,7 @@ export async function saveSchoolStaffAction(input: StaffFormInput) {
         throw new SchoolError("Couldn't load this staff member.", "DATABASE");
       }
       if (!current.data) throw new SchoolError("Staff member was not found.", "NOT_FOUND");
-      const updated = await supabase.from("sch_staff").update(payload).eq("id", existingId);
+      const updated = await writeStaff(existingId);
       if (updated.error) {
         if (updated.error.message?.includes("role_id")) {
           throw new SchoolError("Staff role storage is not ready. Apply the latest School migration.", "NOT_CONFIGURED");
@@ -1050,11 +1157,7 @@ export async function saveSchoolStaffAction(input: StaffFormInput) {
       p_prefix: "STF",
     });
     if (numError || !number) throw new SchoolError("Couldn't allocate a staff number.", "DATABASE");
-    const inserted = await supabase
-      .from("sch_staff")
-      .insert({ ...payload, staff_number: String(number) })
-      .select("id, staff_number")
-      .maybeSingle();
+    const inserted = await writeStaff(null, String(number));
     if (inserted.error || !inserted.data) {
       if (inserted.error?.message?.includes("role_id")) {
         throw new SchoolError("Staff role storage is not ready. Apply the latest School migration.", "NOT_CONFIGURED");

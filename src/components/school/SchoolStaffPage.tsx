@@ -25,6 +25,20 @@ import { schoolPageMeta, type SchoolPageMeta } from "@/lib/school/pagination";
 import { cn } from "@/lib/cn";
 import { formatCompactStaffNumber } from "@/lib/school/student-number";
 
+function shownTakeHome(row: StaffListRow) {
+  if (row.monthlySalary == null) return null;
+  if (row.takeHomeAmount != null) return row.takeHomeAmount;
+  return Math.round((row.monthlySalary - (row.nssfAmount ?? 0) - (row.wcfAmount ?? 0)) * 100) / 100;
+}
+
+function withFreshPayroll(saved: StaffListRow[], fresh: StaffListRow[]) {
+  if (!saved.length) return fresh;
+  const latest = new Map(fresh.map((row) => [row.id, row]));
+  const merged = saved.map((row) => (latest.has(row.id) ? { ...row, ...latest.get(row.id) } : row));
+  const seen = new Set(merged.map((row) => row.id));
+  return [...fresh.filter((row) => !seen.has(row.id)), ...merged];
+}
+
 function needle(value: string) {
   return value.trim().toLowerCase();
 }
@@ -64,10 +78,7 @@ export function SchoolStaffPage({
   status: string;
   error: string | null;
 }) {
-  const [rows, setRows] = useState(() => {
-    const snapshot = peekStaffListSnapshot();
-    return snapshot?.rows.length ? snapshot.rows : initialRows;
-  });
+  const [rows, setRows] = useState(() => withFreshPayroll(peekStaffListSnapshot()?.rows ?? [], initialRows));
   const [q, setQ] = useState(query);
   const [filter, setFilter] = useState(status || "active");
   const [pageNumber, setPageNumber] = useState(initialPage.page);
@@ -180,15 +191,17 @@ export function SchoolStaffPage({
       ) : (
         <section className={glassPanel}>
           <div className={tableScrollClass}>
-            <table className="w-full min-w-[760px] text-left">
+            <table className="w-full min-w-[860px] text-left">
               <thead>
                 <tr className={tableHead}>
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Job title</th>
                   <th className="px-4 py-3 font-semibold">Access role</th>
-                  {canViewPayroll ? <th className="px-4 py-3 font-semibold">Monthly salary</th> : null}
+                  {canViewPayroll ? <th className="whitespace-nowrap px-4 py-3 font-semibold">Monthly salary</th> : null}
+                  {canViewPayroll ? <th className="whitespace-nowrap px-4 py-3 font-semibold">NSSF</th> : null}
+                  {canViewPayroll ? <th className="whitespace-nowrap px-4 py-3 font-semibold">WCF</th> : null}
+                  {canViewPayroll ? <th className="whitespace-nowrap px-4 py-3 font-semibold">Take-home</th> : null}
                   <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold">Phone</th>
                   <th className="px-4 py-3 font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -211,10 +224,18 @@ export function SchoolStaffPage({
                     {canViewPayroll ? (
                       <td className="px-4 py-3">{row.monthlySalary == null ? "—" : row.monthlySalary.toLocaleString("en-TZ")}</td>
                     ) : null}
+                    {canViewPayroll ? (
+                      <td className="px-4 py-3">{row.nssfAmount == null ? "—" : row.nssfAmount.toLocaleString("en-TZ")}</td>
+                    ) : null}
+                    {canViewPayroll ? (
+                      <td className="px-4 py-3">{row.wcfAmount == null ? "—" : row.wcfAmount.toLocaleString("en-TZ")}</td>
+                    ) : null}
+                    {canViewPayroll ? (
+                      <td className="whitespace-nowrap px-4 py-3">{shownTakeHome(row) == null ? "—" : shownTakeHome(row)!.toLocaleString("en-TZ")}</td>
+                    ) : null}
                     <td className="px-4 py-3">
                       <StatusPill value={row.status === "active" ? "Active" : "Inactive"} />
                     </td>
-                    <td className="px-4 py-3">{row.phone || "—"}</td>
                     <td className="px-4 py-3">
                       <CompactActionsMenu
                         ariaLabel={`${row.name} actions`}
