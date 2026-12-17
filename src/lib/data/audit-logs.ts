@@ -164,6 +164,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "school.level_head_assigned": "Level head assigned",
   "school.department_head_assigned": "Department head assigned",
   "school.fee_payment_recorded": "School fee payment recorded",
+  "school.development_fund_rates_saved": "Development fund amounts saved",
+  "school.development_fund_payment_recorded": "Development fund payment recorded",
   "school.fee_payment_verified": "School fee payment verified",
   "school.fee_receipt_generated": "School fee receipt generated",
   "school.bus_added": "School bus added",

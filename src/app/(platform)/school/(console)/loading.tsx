@@ -9,6 +9,7 @@ import { SchoolStudentProfilePage } from "@/components/school/SchoolStudentProfi
 import { SchoolStudentsPage } from "@/components/school/SchoolStudentsPage";
 import { SchoolSubjectsPage } from "@/components/school/SchoolSubjectsPage";
 import { SchoolExamsPage } from "@/components/school/SchoolExamsPage";
+import { SchoolDevelopmentFundPage } from "@/components/school/SchoolDevelopmentFundPage";
 import { SchoolFeesPage } from "@/components/school/SchoolFeesPage";
 import { SchoolStudentFeeProfilePage } from "@/components/school/SchoolStudentFeeProfilePage";
 import { SchoolExpensesPage } from "@/components/school/SchoolExpensesPage";
@@ -104,6 +105,9 @@ export default function SchoolConsoleLoading() {
   if (pathname === "/school/exams-results" || pathname === "/school/exams") {
     const snapshot = typeof window !== "undefined" ? peekExamsListSnapshot() : null;
     return <SchoolExamsPage workspace={snapshot} error={null} pending={!snapshot} />;
+  }
+  if (pathname === "/school/development-fund") {
+    return <SchoolDevelopmentFundPage initial={null} pending />;
   }
   if (pathname === "/school/fees") {
     const snapshot = typeof window !== "undefined" ? peekFeesListSnapshot() : null;

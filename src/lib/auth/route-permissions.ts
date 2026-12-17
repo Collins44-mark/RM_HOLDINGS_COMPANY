@@ -68,6 +68,7 @@ const ROUTE_PERMISSION_RULES: RoutePermissionRule[] = [
   { prefix: "/school/subjects", any: ["school.subjects.view", "school.subjects.manage"] },
   { prefix: "/school/exams-results", any: ["school.exams.view", "school.exams.manage", "school.results.enter", "school.results.publish"] },
   { prefix: "/school/exams", any: ["school.exams.view", "school.exams.manage", "school.results.enter", "school.results.publish"] },
+  { prefix: "/school/development-fund", any: ["school.fees.view", "school.fees.manage", "school.fees.record", "school.fees.verify", "school.fees.receipt"] },
   { prefix: "/school/fees", any: ["school.fees.view", "school.fees.manage", "school.fees.record", "school.fees.verify", "school.fees.receipt"] },
   { prefix: "/school/transport/buses", any: ["school.buses.view", "school.buses.create", "school.buses.edit", "school.buses.delete"] },
   { prefix: "/school/transport/drivers", any: ["school.drivers.view", "school.drivers.create", "school.drivers.edit", "school.drivers.delete"] },

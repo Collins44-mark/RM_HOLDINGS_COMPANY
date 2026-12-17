@@ -67,9 +67,10 @@ export const SCHOOL_NAV: NavItem[] = [
     href: "/school/fees",
     label: "Finance",
     icon: "finance",
-    alsoActive: ["/school/expenses"],
+    alsoActive: ["/school/expenses", "/school/development-fund"],
     children: [
       { href: "/school/fees", label: "Fees & Payments", icon: "money" },
+      { href: "/school/development-fund", label: "Development Fund", icon: "money" },
       { href: "/school/expenses", label: "Expenses", icon: "wallet" },
       { href: "/school/expenses/salaries", label: "Salaries", icon: "wallet" },
     ],
