@@ -3,11 +3,11 @@
 import { useRef, useState } from "react";
 import { Package } from "lucide-react";
 import { loadRiceStorageAccountAction, loadRiceStorageWorkspaceAction, type RiceStorageWorkspace } from "@/actions/rice/workspace";
-import { recordRiceServiceIncomeAction, recordRiceStorageMovementAction, updateRiceStorageCustomerAction } from "@/actions/rice/posting";
+import { deleteRiceStorageCustomersAction, recordRiceServiceIncomeAction, recordRiceStorageMovementAction, updateRiceStorageCustomerAction } from "@/actions/rice/posting";
 import { saveWithOutbox } from "@/lib/offline";
-import { SchoolWorkflowButton } from "@/components/school/school-ui";
+import { SchoolConfirmDialog, SchoolWorkflowButton } from "@/components/school/school-ui";
 import { CompactActionsMenu } from "@/components/supermarket/CompactActionsMenu";
-import { glassPanel, inputClass, primaryButton, tableHead, tableScrollClass } from "@/components/supermarket/purchasing-ui";
+import { glassPanel, inputClass, primaryButton, secondaryButton, tableHead, tableScrollClass } from "@/components/supermarket/purchasing-ui";
 import { ContainedDrawer } from "@/components/ui/ContainedDrawer";
 import { formatTzs } from "@/lib/format/currency";
 import type { ReportPeriod } from "@/lib/data/report-period";
@@ -76,6 +76,9 @@ export function RiceStoragePage({
     phone: string;
     movements: { id: string; type: "DEPOSIT" | "RELEASE"; occurredOn: string; bags: string; qtyKg: string; reference: string }[];
   } | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deletingIds, setDeletingIds] = useState<string[]>([]);
   const depositRef = useRef<HTMLDivElement>(null);
   const feeRef = useRef<HTMLDivElement>(null);
   const accounts = useListPage(workspace?.accounts ?? [], String((workspace?.accounts ?? []).length));
@@ -167,6 +170,37 @@ export function RiceStoragePage({
         reference: row.reference ?? "",
       })),
     });
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  function togglePageSelection() {
+    const pageIds = accounts.rows.map((row) => row.id);
+    const allSelected = pageIds.every((id) => selectedIds.includes(id));
+    setSelectedIds((current) => (allSelected ? current.filter((id) => !pageIds.includes(id)) : [...new Set([...current, ...pageIds])]));
+  }
+
+  async function confirmDelete() {
+    if (!deletingIds.length || busy) return;
+    const ids = deletingIds;
+    setBusy(true);
+    const result = await deleteRiceStorageCustomersAction(ids);
+    setBusy(false);
+    const removed = new Set(result.deletedIds);
+    if (viewing && removed.has(viewing.id)) setViewing(null);
+    if (editing && removed.has(editing.account.id)) setEditing(null);
+    setSelectedIds((current) => current.filter((id) => !removed.has(id)));
+    setDeletingIds([]);
+    if (!result.ok) {
+      setError(result.error);
+      if (removed.size) await refresh();
+      return;
+    }
+    if (!selectedIds.some((id) => !removed.has(id))) setSelecting(false);
+    await refresh();
+    if (result.profileKept) setError(t("rice.storage.profileKept"));
   }
 
   return (
@@ -333,11 +367,48 @@ export function RiceStoragePage({
       ) : null}
 
       <section className={glassPanel}>
-        <h2 className="text-[16px] font-semibold text-navy">{t("rice.storage.balances")}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-[16px] font-semibold text-navy">{t("rice.storage.balances")}</h2>
+          {workspace?.caps.canStorage ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={secondaryButton}
+                onClick={() => {
+                  setSelecting((current) => !current);
+                  setSelectedIds([]);
+                }}
+              >
+                {selecting ? t("common.cancel") : t("rice.storage.select")}
+              </button>
+              {selecting ? (
+                <button
+                  type="button"
+                  className={primaryButton}
+                  disabled={!selectedIds.length || busy}
+                  onClick={() => setDeletingIds(selectedIds)}
+                >
+                  {t("rice.storage.deleteSelected", { count: selectedIds.length })}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         <div className={`${tableScrollClass} mt-4`}>
           <table className="min-w-full text-left text-[13.5px]">
             <thead className={tableHead}>
               <tr>
+                {selecting ? (
+                  <th className="w-10 px-3 py-2">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-[#0b2244]"
+                      aria-label={t("rice.storage.selectAll")}
+                      checked={accounts.rows.length > 0 && accounts.rows.every((row) => selectedIds.includes(row.id))}
+                      onChange={togglePageSelection}
+                    />
+                  </th>
+                ) : null}
                 <th className="px-3 py-2">{t("rice.storage.account")}</th>
                 <th className="px-3 py-2">{t("rice.storage.customer")}</th>
                 <th className="px-3 py-2">{t("rice.storage.phone")}</th>
@@ -348,13 +419,24 @@ export function RiceStoragePage({
             <tbody>
               {accounts.rows.length === 0 ? (
                 <tr>
-                  <td className="px-3 py-6 text-slate-500" colSpan={5}>
+                  <td className="px-3 py-6 text-slate-500" colSpan={selecting ? 6 : 5}>
                     {t("rice.storage.balancesEmpty")}
                   </td>
                 </tr>
               ) : (
                 accounts.rows.map((row) => (
                   <tr key={row.id} className="border-t border-navy/5 text-navy">
+                    {selecting ? (
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[#0b2244]"
+                          aria-label={t("rice.storage.selectOne", { name: row.partyName })}
+                          checked={selectedIds.includes(row.id)}
+                          onChange={() => toggleSelected(row.id)}
+                        />
+                      </td>
+                    ) : null}
                     <td className="px-3 py-2.5 font-medium">{row.accountNumber}</td>
                     <td className="px-3 py-2.5">{row.partyName}</td>
                     <td className="px-3 py-2.5">{row.phone ?? "—"}</td>
@@ -370,6 +452,7 @@ export function RiceStoragePage({
                                 { label: t("rice.storage.deposit"), onSelect: () => chooseAccount(row, "DEPOSIT") },
                                 { label: t("rice.storage.release"), onSelect: () => chooseAccount(row, "RELEASE") },
                                 { label: t("rice.storage.serviceFee"), onSelect: () => chooseAccount(row, "FEE") },
+                                { label: t("rice.storage.delete"), onSelect: () => setDeletingIds([row.id]) },
                               ]
                             : []),
                         ]}
@@ -637,6 +720,21 @@ export function RiceStoragePage({
           }}
         />
       ) : null}
+      <SchoolConfirmDialog
+        open={deletingIds.length > 0}
+        title={deletingIds.length > 1 ? t("rice.storage.deleteManyTitle") : t("rice.storage.deleteTitle")}
+        message={
+          deletingIds.length > 1
+            ? t("rice.storage.deleteManyMessage", { count: deletingIds.length })
+            : t("rice.storage.deleteMessage")
+        }
+        confirmLabel={t("rice.storage.delete")}
+        busy={busy}
+        onCancel={() => {
+          if (!busy) setDeletingIds([]);
+        }}
+        onConfirm={() => void confirmDelete()}
+      />
     </div>
   );
 }

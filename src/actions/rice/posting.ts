@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { writeAuditEvent } from "@/lib/audit";
-import { mapRiceDbError, requireAnyRicePermission, RiceError, riceActionError } from "@/lib/rice/access";
+import { mapRiceDbError, isRiceMissingRelation, requireAnyRicePermission, RiceError, riceActionError } from "@/lib/rice/access";
 
 function refreshRice() {
   revalidatePath("/rice");
@@ -364,6 +364,132 @@ export async function updateRiceStorageCustomerAction(input: {
   } catch (error) {
     return { ok: false as const, error: riceActionError(error) };
   }
+}
+
+export async function deleteRiceStorageCustomerAction(accountId: string) {
+  return deleteRiceStorageCustomersAction([accountId]);
+}
+
+export async function deleteRiceStorageCustomersAction(accountIds: string[]) {
+  const deletedIds: string[] = [];
+  try {
+    const context = await requireAnyRicePermission([
+      "rice.storage.create",
+      "rice.warehouse.receive",
+      "rice.warehouse.release",
+    ]);
+    const ids = [...new Set(accountIds.map((value) => str(value)).filter(Boolean))];
+    if (!ids.length) throw new RiceError("Choose at least one customer.", "VALIDATION");
+    if (ids.length > 200) throw new RiceError("Select 200 customers or fewer at a time.", "VALIDATION");
+    let profileKept = false;
+    for (const id of ids) {
+      const removed = await deleteOneStorageCustomer(context, id);
+      deletedIds.push(id);
+      if (removed.profileKept) profileKept = true;
+    }
+    refreshRice();
+    return { ok: true as const, profileKept, deletedIds };
+  } catch (error) {
+    if (deletedIds.length) refreshRice();
+    return { ok: false as const, error: riceActionError(error), deletedIds };
+  }
+}
+
+async function deleteOneStorageCustomer(
+  context: Awaited<ReturnType<typeof requireAnyRicePermission>>,
+  accountId: string,
+) {
+  const { supabase, businessUnitId } = context;
+  const account = await supabase
+    .from("rice_storage_accounts")
+    .select("id, party_id, account_number")
+    .eq("business_unit_id", businessUnitId)
+    .eq("id", accountId)
+    .maybeSingle();
+  if (account.error) mapRiceDbError(account.error);
+  if (!account.data) throw new RiceError("Storage account was not found.", "NOT_FOUND");
+  const partyId = String(account.data.party_id);
+
+  const movements = await supabase
+    .from("rice_storage_movements")
+    .delete()
+    .eq("business_unit_id", businessUnitId)
+    .eq("account_id", accountId);
+  if (movements.error) mapStorageDeleteError(movements.error);
+
+  const fees = await supabase.from("rice_service_income").delete().eq("business_unit_id", businessUnitId).eq("account_id", accountId);
+  if (fees.error) mapStorageDeleteError(fees.error);
+
+  const removed = await supabase.from("rice_storage_accounts").delete().eq("business_unit_id", businessUnitId).eq("id", accountId);
+  if (removed.error) mapStorageDeleteError(removed.error);
+
+  const profileKept = await storagePartyIsUsed(supabase, businessUnitId, partyId, accountId);
+  if (!profileKept) {
+    const partyFees = await supabase.from("rice_service_income").delete().eq("business_unit_id", businessUnitId).eq("party_id", partyId);
+    if (partyFees.error && !isRiceMissingRelation(partyFees.error)) mapStorageDeleteError(partyFees.error);
+    const party = await supabase.from("rice_parties").delete().eq("business_unit_id", businessUnitId).eq("id", partyId);
+    if (party.error) {
+      if (party.error.code === "23503") {
+        await auditStorageDelete(businessUnitId, accountId, String(account.data.account_number));
+        return { profileKept: true };
+      }
+      mapStorageDeleteError(party.error);
+    }
+  }
+
+  await auditStorageDelete(businessUnitId, accountId, String(account.data.account_number));
+  return { profileKept };
+}
+
+async function auditStorageDelete(businessUnitId: string, accountId: string, accountNumber: string) {
+  await writeAuditEvent({
+    action: "rice.storage_customer_deleted",
+    module: "rice",
+    description: `Customer storage deleted · ${accountNumber}`,
+    severity: "high",
+    entityType: "rice_storage_accounts",
+    entityId: accountId,
+    businessUnitId,
+  });
+}
+
+function mapStorageDeleteError(error: { message: string; code?: string }): never {
+  if (error.code === "42501" || error.message.toLowerCase().includes("permission denied")) {
+    throw new RiceError("Customer deletion is not ready yet. Apply the latest database migration.", "PRIVILEGE");
+  }
+  mapRiceDbError(error);
+}
+
+async function storagePartyIsUsed(
+  supabase: Awaited<ReturnType<typeof requireAnyRicePermission>>["supabase"],
+  businessUnitId: string,
+  partyId: string,
+  accountId: string,
+) {
+  const checks = ["rice_purchases", "rice_sales", "rice_loan_applications", "rice_loans"] as const;
+  for (const table of checks) {
+    const result = await supabase.from(table).select("id").eq("business_unit_id", businessUnitId).eq("party_id", partyId).limit(1);
+    if (result.error) {
+      if (isRiceMissingRelation(result.error)) continue;
+      mapRiceDbError(result.error, "load");
+    }
+    if ((result.data ?? []).length) return true;
+  }
+  const farmer = await supabase.from("rice_farmer_profiles").select("party_id").eq("party_id", partyId).limit(1);
+  if (farmer.error) {
+    if (!isRiceMissingRelation(farmer.error)) mapRiceDbError(farmer.error, "load");
+  } else if ((farmer.data ?? []).length) {
+    return true;
+  }
+  const other = await supabase
+    .from("rice_storage_accounts")
+    .select("id")
+    .eq("business_unit_id", businessUnitId)
+    .eq("party_id", partyId)
+    .neq("id", accountId)
+    .limit(1);
+  if (other.error) mapRiceDbError(other.error, "load");
+  return (other.data ?? []).length > 0;
 }
 
 export async function recordRiceServiceIncomeAction(input: {
